@@ -787,6 +787,9 @@ class WXRImporter extends \WP_Importer {
 			$this->mapping['post'][ $original_id ] = (int) $post_exists;
 			$this->requires_remapping['post'][ $post_exists ] = true;
 			foreach ( $meta as $meta_item ) {
+				if ( 'nav_menu_item' === $data['post_type'] && '_menu_item_menu_item_parent' === $meta_item['key'] && ! empty( $meta_item['value'] ) && get_post_meta( $post_exists, '_menu_item_menu_item_parent', true ) === $meta_item['value'] ) {
+					add_post_meta( $post_exists, '_wxr_import_menu_item_parent', $meta_item['value'], true );
+				}
 				if ( '_thumbnail_id' === $meta_item['key'] && get_post_meta( $post_exists, '_thumbnail_id', true ) === $meta_item['value'] ) {
 					$this->featured_images[ $post_exists ] = (int) $meta_item['value'];
 				}
@@ -2104,7 +2107,7 @@ class WXRImporter extends \WP_Importer {
 	protected function post_process_menu_item( $post_id ) {
 		$menu_item_parent = get_post_meta( $post_id, '_wxr_import_menu_item_parent', true );
 		if ( isset( $this->mapping['post'][ $menu_item_parent ] ) ) {
-			update_post_meta( $post_id, '_menu_item_menu_item_parent', wp_slash( $this->mapping['post'][ $menu_item_parent ] ) );
+			update_post_meta( $post_id, '_menu_item_menu_item_parent', wp_slash( $this->mapping['post'][ $menu_item_parent ] ), $menu_item_parent );
 			delete_post_meta( $post_id, '_wxr_import_menu_item_parent' );
 		}
 
