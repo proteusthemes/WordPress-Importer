@@ -515,7 +515,6 @@ class WXRImporter extends \WP_Importer {
 		}
 
 		// Suspend bunches of stuff in WP core
-		wp_defer_term_counting( true );
 		wp_defer_comment_counting( true );
 		wp_suspend_cache_invalidation( true );
 
@@ -552,7 +551,6 @@ class WXRImporter extends \WP_Importer {
 			_get_term_hierarchy( $tax );
 		}
 
-		wp_defer_term_counting( false );
 		wp_defer_comment_counting( false );
 
 		flush_rewrite_rules();
@@ -783,7 +781,16 @@ class WXRImporter extends \WP_Importer {
 			) );
 
 			// Even though this post already exists, new comments might need importing
-			$this->process_comments( $comments, $original_id, $data, $post_exists );
+			$this->process_comments( $comments, $post_exists, $data, $post_exists );
+
+			// An interrupted import leaves posts that still hold the export's IDs, so remap them now.
+			$this->mapping['post'][ $original_id ] = (int) $post_exists;
+			$this->requires_remapping['post'][ $post_exists ] = true;
+			foreach ( $meta as $meta_item ) {
+				if ( '_thumbnail_id' === $meta_item['key'] && get_post_meta( $post_exists, '_thumbnail_id', true ) === $meta_item['value'] ) {
+					$this->featured_images[ $post_exists ] = (int) $meta_item['value'];
+				}
+			}
 
 			return false;
 		}
@@ -1013,6 +1020,12 @@ class WXRImporter extends \WP_Importer {
 		$this->logger->debug( sprintf( 'Processing menu item %s', $item_type ) );
 
 		$requires_remapping = false;
+		$original_parent_id = get_post_meta( $post_id, '_menu_item_menu_item_parent', true );
+		if ( ! empty( $original_parent_id ) ) {
+			add_post_meta( $post_id, '_wxr_import_menu_item_parent', wp_slash( $original_parent_id ) );
+			$requires_remapping = true;
+		}
+
 		switch ( $item_type ) {
 			case 'taxonomy':
 				if ( isset( $this->mapping['term_id'][ $original_object_id ] ) ) {
@@ -2089,6 +2102,12 @@ class WXRImporter extends \WP_Importer {
 	}
 
 	protected function post_process_menu_item( $post_id ) {
+		$menu_item_parent = get_post_meta( $post_id, '_wxr_import_menu_item_parent', true );
+		if ( isset( $this->mapping['post'][ $menu_item_parent ] ) ) {
+			update_post_meta( $post_id, '_menu_item_menu_item_parent', wp_slash( $this->mapping['post'][ $menu_item_parent ] ) );
+			delete_post_meta( $post_id, '_wxr_import_menu_item_parent' );
+		}
+
 		$menu_object_id = get_post_meta( $post_id, '_wxr_import_menu_item', true );
 		if ( empty( $menu_object_id ) ) {
 			// No processing needed!
@@ -2397,7 +2416,8 @@ class WXRImporter extends \WP_Importer {
 		$posts = $wpdb->get_results( "SELECT ID, guid FROM {$wpdb->posts}" );
 
 		foreach ( $posts as $item ) {
-			$this->exists['post'][ $item->guid ] = $item->ID;
+			// WordPress escapes an ampersand differently when a post is created and when it is updated.
+			$this->exists['post'][ html_entity_decode( $item->guid ) ] = $item->ID;
 		}
 	}
 
@@ -2412,8 +2432,6 @@ class WXRImporter extends \WP_Importer {
 		$exists_key = $data['guid'];
 
 		if ( $this->options['prefill_existing_posts'] ) {
-			// OCDI: fix for custom post types. The guids in the prefilled section are escaped, so these ones should be as well.
-			$exists_key = htmlentities( $exists_key );
 			return isset( $this->exists['post'][ $exists_key ] ) ? $this->exists['post'][ $exists_key ] : false;
 		}
 
